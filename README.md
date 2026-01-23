@@ -1,6 +1,6 @@
 # ApiClient - PHP HTTP Client for API Requests
 
-A complete, flexible, and easy-to-use PHP class for making HTTP requests to REST APIs with support for multiple authentication methods.
+A lightweight, flexible, and easy-to-use PHP class for making HTTP requests to REST APIs with support for multiple authentication methods.
 
 ## Features
 
@@ -9,13 +9,29 @@ A complete, flexible, and easy-to-use PHP class for making HTTP requests to REST
 ✅ **Automatic Response Parsing**: JSON, XML  
 ✅ **File Upload Support**: Multipart form data  
 ✅ **Flexible Configuration**: Timeout, SSL verification, proxy support  
+✅ **Configurable Return Format**: Array (default) or Object  
+✅ **Case-Insensitive Headers**: Normalized header handling  
 ✅ **Fluent Interface**: Method chaining for clean code  
 ✅ **Error Handling**: Comprehensive error responses  
+✅ **Zero Dependencies**: Standalone class, no external packages required  
+
+## Philosophy
+
+ApiClient is designed to be **simple, lightweight, and easy to understand**. Unlike larger frameworks, it focuses on doing one thing well: making HTTP requests. The entire implementation fits in a single file (~400 lines), making it perfect for:
+
+- Small to medium projects
+- Learning how HTTP clients work
+- Projects that need full control over the code
+- Avoiding external dependencies
+- Quick prototyping and testing
+
+If you need advanced features like parallel requests (MultiCurl), automatic retry with complex strategies, or extensive callback systems, consider using [php-curl-class](https://github.com/php-curl-class/php-curl-class) instead.  
 
 ## Requirements
 
 - PHP 7.4 or higher
 - cURL extension enabled
+- No external dependencies required
 
 ## Installation
 
@@ -75,11 +91,14 @@ $api = new ApiClient('https://api.example.com', [
 
 ## Configuration Options
 
+All configuration can be set in the constructor or via setter methods.
+
 ```php
 $api = new ApiClient('https://api.example.com', [
-    'timeout' => 60,                    // Request timeout in seconds
-    'verify_ssl' => true,               // SSL certificate verification
+    'timeout' => 60,                    // Request timeout in seconds (default: 30)
+    'verify_ssl' => true,               // SSL certificate verification (default: true)
     'proxy' => 'http://proxy:8080',    // Proxy server (optional)
+    'return_as_object' => false,        // Return format: false = array (default), true = object
     'headers' => [                      // Default headers for all requests
         'User-Agent' => 'MyApp/1.0',
         'Accept-Language' => 'en-US'
@@ -90,6 +109,13 @@ $api = new ApiClient('https://api.example.com', [
     ]
 ]);
 ```
+
+**Important**: Do NOT set a default `Content-Type` header (like `application/json`). The class automatically manages Content-Type based on the request context:
+- For POST/PUT/PATCH with array data → automatically sets to `application/json`
+- For file uploads → uses `multipart/form-data`
+- For XML or other formats → you can override per request
+
+Setting a default Content-Type can cause issues with file uploads and non-JSON requests.
 
 ## HTTP Methods
 
@@ -156,8 +182,22 @@ $response = $api->options('/users');
 
 ## Response Format
 
-All methods return an associative array with the following structure:
+By default, all methods return an **associative array**. You can optionally configure the client to return **objects** instead.
 
+### Array Format (Default)
+
+```php
+$api = new ApiClient('https://api.example.com');
+$response = $api->get('/users');
+
+// Access as array
+if ($response['success']) {
+    echo $response['http_code'];
+    print_r($response['data']);
+}
+```
+
+Response structure:
 ```php
 [
     'success' => true,              // Boolean: true if HTTP 2xx, false otherwise
@@ -166,6 +206,37 @@ All methods return an associative array with the following structure:
     'data' => [...],                // Mixed: Parsed response (array for JSON, object for XML, string otherwise)
     'raw' => '...'                  // String: Raw response body
 ]
+```
+
+### Object Format
+
+```php
+// Configure in constructor
+$api = new ApiClient('https://api.example.com', [
+    'return_as_object' => true
+]);
+
+// Or set after instantiation
+$api = new ApiClient('https://api.example.com');
+$api->setReturnAsObject(true);
+
+$response = $api->get('/users');
+
+// Access as object
+if ($response->success) {
+    echo $response->http_code;
+    print_r($response->data);
+}
+```
+
+You can switch between formats at any time:
+
+```php
+$api->setReturnAsObject(true);   // Switch to object format
+$response = $api->get('/users'); // Returns object
+
+$api->setReturnAsObject(false);  // Switch to array format
+$response = $api->get('/users'); // Returns array
 ```
 
 ### Error Response
@@ -275,7 +346,14 @@ echo $lastResponse['raw'];
 
 ### Custom Headers for Individual Requests
 
+Headers are **case-insensitive** - the class automatically normalizes them for consistent handling.
+
 ```php
+// All of these are equivalent and work correctly
+$response = $api->get('/users', [], ['Content-Type' => 'application/xml']);
+$response = $api->get('/users', [], ['content-type' => 'application/xml']);
+$response = $api->get('/users', [], ['CONTENT-TYPE' => 'application/xml']);
+
 // Override default headers for a single request
 $response = $api->get('/users', [], [
     'X-Request-ID' => '12345',
@@ -368,10 +446,14 @@ $result = $sendgrid->post('/mail/send', [
 ```php
 $response = $api->get('/users');
 
-if (!$response['success']) {
+// Works with both array and object formats
+$success = is_array($response) ? $response['success'] : $response->success;
+$httpCode = is_array($response) ? $response['http_code'] : $response->http_code;
+
+if (!$success) {
     // Handle HTTP errors (4xx, 5xx)
-    if (isset($response['http_code'])) {
-        switch ($response['http_code']) {
+    if ($httpCode > 0) {
+        switch ($httpCode) {
             case 401:
                 echo "Unauthorized - check your credentials";
                 break;
@@ -382,27 +464,51 @@ if (!$response['success']) {
                 echo "Rate limit exceeded";
                 break;
             default:
-                echo "HTTP Error: " . $response['http_code'];
+                echo "HTTP Error: " . $httpCode;
         }
     } else {
         // Handle connection errors
-        echo "Connection Error: " . $response['error'];
+        $error = is_array($response) ? $response['error'] : $response->error;
+        echo "Connection Error: " . $error;
     }
 } else {
     // Success - process data
-    $users = $response['data'];
+    $users = is_array($response) ? $response['data'] : $response->data;
 }
 ```
 
 ## Best Practices
 
-1. **Always check `$response['success']`** before using the data
-2. **Use environment variables** for API keys and tokens
-3. **Enable SSL verification** in production (`verify_ssl => true`)
-4. **Set appropriate timeouts** based on expected response times
-5. **Handle rate limits** - check for 429 status codes
-6. **Log errors** for debugging in production
+1. **Always check success status** before using the data (works with both formats)
+2. **Use environment variables** for API keys and tokens - never hardcode credentials
+3. **Enable SSL verification** in production (`verify_ssl => true`) - only disable for local development
+4. **Set appropriate timeouts** based on expected response times to avoid hanging requests
+5. **Handle rate limits** - check for 429 status codes and implement exponential backoff
+6. **Log errors** for debugging in production environments
 7. **Use Bearer tokens** for OAuth2 - this class handles token usage, not acquisition
+8. **Choose your return format** - use objects if you prefer `$response->data` over `$response['data']`
+9. **Don't set default Content-Type** - let the class manage it automatically based on context
+10. **Normalize your header expectations** - all headers are case-insensitive in both requests and responses
+
+## When to Use ApiClient vs Alternatives
+
+### Use ApiClient when:
+- ✅ You have simple to medium complexity API integration needs
+- ✅ You want full control and understanding of your HTTP client code
+- ✅ You prefer zero external dependencies
+- ✅ You're building a prototype or learning project
+- ✅ Sequential requests are sufficient for your use case
+- ✅ You need a lightweight solution (~400 lines of code)
+
+### Consider alternatives like [php-curl-class](https://github.com/php-curl-class/php-curl-class) when:
+- ❌ You need parallel requests (MultiCurl) for performance
+- ❌ Automatic retry with complex strategies is required
+- ❌ You need extensive callback systems (progress, beforeSend, afterSend)
+- ❌ Fast multi-connection downloads are essential
+- ❌ You want community support and regular updates
+- ❌ Your application has enterprise-level HTTP requirements
+
+ApiClient is perfect for 80% of common use cases. Start simple and migrate to more complex solutions only when needed.
 
 ## OAuth2 Integration Note
 

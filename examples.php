@@ -74,4 +74,24 @@ $api->delete('/resource/1');
 $api->head('/resource');
 $api->options('/resource');
 
+// Example 7: Return format as object
+$api = new ApiClient('https://api.example.com', [
+    'return_as_object' => true,  // Returns stdClass objects instead of arrays
+    'auth' => ['type' => 'bearer', 'token' => 'token']
+]);
+
+$response = $api->get('/users');
+if ($response->success) {
+    echo $response->http_code;
+    print_r($response->data);
+}
+
+// Or change format after instantiation
+$api = new ApiClient('https://api.example.com');
+$api->setReturnAsObject(true);  // Switch to object format
+$response = $api->get('/users');
+
+$api->setReturnAsObject(false); // Switch back to array format
+$response = $api->get('/users');
+
 ?>
