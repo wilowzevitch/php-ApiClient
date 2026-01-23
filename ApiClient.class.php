@@ -3,10 +3,13 @@
 /**
  * ApiClient Class - Complete HTTP Client for API Requests
  * 
+ * @author David Tisserand <david@tisserand.xyz>
+ * 
  * Supports: GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS
  * Authentication: Basic, Bearer, API Key, Custom Headers
  * Formats: JSON, XML, Form Data, Multipart
  */
+
 class ApiClient
 {
     private string $baseUrl;
@@ -15,13 +18,13 @@ class ApiClient
     private bool $verifySsl = true;
     private ?string $proxy = null;
     private array $lastResponse = [];
+    private bool $returnAsObject = false;
     
     // Authentication types
     const AUTH_NONE = 'none';
     const AUTH_BASIC = 'basic';
     const AUTH_BEARER = 'bearer';
     const AUTH_API_KEY = 'apikey';
-    const AUTH_OAUTH2 = 'oauth2';
     
     /**
      * Constructor
@@ -32,8 +35,9 @@ class ApiClient
      *   'verify_ssl' => bool,
      *   'proxy' => string,
      *   'headers' => array,
+     *   'return_as_object' => bool,  // true for object, false for array (default)
      *   'auth' => [
-     *     'type' => 'basic|bearer|apikey|oauth2|none',
+     *     'type' => 'basic|bearer|apikey|none',
      *     'username' => string,     // for basic
      *     'password' => string,     // for basic
      *     'token' => string,        // for bearer/oauth2
@@ -51,6 +55,7 @@ class ApiClient
         if (isset($config['verify_ssl'])) $this->verifySsl = $config['verify_ssl'];
         if (isset($config['proxy'])) $this->proxy = $config['proxy'];
         if (isset($config['headers'])) $this->defaultHeaders = $config['headers'];
+        if (isset($config['return_as_object'])) $this->returnAsObject = $config['return_as_object'];
         
         // Authentication configuration
         if (isset($config['auth'])) {
@@ -73,7 +78,6 @@ class ApiClient
                 break;
                 
             case self::AUTH_BEARER:
-            case self::AUTH_OAUTH2:
                 if (isset($authConfig['token'])) {
                     $this->setBearerToken($authConfig['token']);
                 }
@@ -91,7 +95,7 @@ class ApiClient
     /**
      * GET request
      */
-    public function get(string $endpoint, array $params = [], array $headers = []): array
+    public function get(string $endpoint, array $params = [], array $headers = []): array|object
     {
         $url = $this->buildUrl($endpoint, $params);
         return $this->request('GET', $url, null, $headers);
@@ -100,7 +104,7 @@ class ApiClient
     /**
      * POST request
      */
-    public function post(string $endpoint, $data = null, array $headers = []): array
+    public function post(string $endpoint, $data = null, array $headers = []): array|object
     {
         $url = $this->buildUrl($endpoint);
         return $this->request('POST', $url, $data, $headers);
@@ -109,7 +113,7 @@ class ApiClient
     /**
      * PUT request
      */
-    public function put(string $endpoint, $data = null, array $headers = []): array
+    public function put(string $endpoint, $data = null, array $headers = []): array|object
     {
         $url = $this->buildUrl($endpoint);
         return $this->request('PUT', $url, $data, $headers);
@@ -118,7 +122,7 @@ class ApiClient
     /**
      * PATCH request
      */
-    public function patch(string $endpoint, $data = null, array $headers = []): array
+    public function patch(string $endpoint, $data = null, array $headers = []): array|object
     {
         $url = $this->buildUrl($endpoint);
         return $this->request('PATCH', $url, $data, $headers);
@@ -127,7 +131,7 @@ class ApiClient
     /**
      * DELETE request
      */
-    public function delete(string $endpoint, array $params = [], array $headers = []): array
+    public function delete(string $endpoint, array $params = [], array $headers = []): array|object
     {
         $url = $this->buildUrl($endpoint, $params);
         return $this->request('DELETE', $url, null, $headers);
@@ -136,7 +140,7 @@ class ApiClient
     /**
      * HEAD request
      */
-    public function head(string $endpoint, array $params = [], array $headers = []): array
+    public function head(string $endpoint, array $params = [], array $headers = []): array|object
     {
         $url = $this->buildUrl($endpoint, $params);
         return $this->request('HEAD', $url, null, $headers);
@@ -145,7 +149,7 @@ class ApiClient
     /**
      * OPTIONS request
      */
-    public function options(string $endpoint, array $headers = []): array
+    public function options(string $endpoint, array $headers = []): array|object
     {
         $url = $this->buildUrl($endpoint);
         return $this->request('OPTIONS', $url, null, $headers);
@@ -216,6 +220,15 @@ class ApiClient
     }
     
     /**
+     * Set return format (array or object)
+     */
+    public function setReturnAsObject(bool $asObject = true): self
+    {
+        $this->returnAsObject = $asObject;
+        return $this;
+    }
+    
+    /**
      * Get last complete response
      */
     public function getLastResponse(): array
@@ -226,7 +239,7 @@ class ApiClient
     /**
      * Main HTTP request method
      */
-    private function request(string $method, string $url, $data = null, array $headers = []): array
+    private function request(string $method, string $url, $data = null, array $headers = []): array|object
     {
         $ch = curl_init();
         
@@ -242,6 +255,8 @@ class ApiClient
         
         // Headers
         $allHeaders = array_merge($this->defaultHeaders, $headers);
+        $normalizedHeaders = $this->normalizeHeaders($allHeaders);
+        
         $headersList = [];
         foreach ($allHeaders as $key => $value) {
             $headersList[] = "$key: $value";
@@ -251,10 +266,14 @@ class ApiClient
         // Data
         if ($data !== null && in_array($method, ['POST', 'PUT', 'PATCH'])) {
             if (is_array($data)) {
-                // JSON by default
-                if (!isset($allHeaders['Content-Type'])) {
-                    $headersList[] = 'Content-Type: application/json';
-                    curl_setopt($ch, CURLOPT_HTTPHEADER, $headersList);
+                $contentType = $this->getHeader($normalizedHeaders, 'content-type');
+                
+                // JSON encoding if no Content-Type set OR if explicitly set to JSON
+                if (!$contentType || strpos($contentType, 'application/json') !== false) {
+                    if (!$contentType) {
+                        $headersList[] = 'Content-Type: application/json';
+                        curl_setopt($ch, CURLOPT_HTTPHEADER, $headersList);
+                    }
                     $data = json_encode($data);
                 }
             }
@@ -298,13 +317,15 @@ class ApiClient
         // Parse body
         $parsedBody = $this->parseBody($responseBody, $this->lastResponse['headers']);
         
-        return [
+        $result = [
             'success' => $httpCode >= 200 && $httpCode < 300,
             'http_code' => $httpCode,
             'headers' => $this->lastResponse['headers'],
             'data' => $parsedBody,
             'raw' => $responseBody
         ];
+        
+        return $this->returnAsObject ? (object) $result : $result;
     }
     
     /**
@@ -322,7 +343,7 @@ class ApiClient
     }
     
     /**
-     * Parse response headers
+     * Parse response headers (case-insensitive keys)
      */
     private function parseHeaders(string $headerString): array
     {
@@ -332,11 +353,32 @@ class ApiClient
         foreach ($lines as $line) {
             if (strpos($line, ':') !== false) {
                 list($key, $value) = explode(':', $line, 2);
-                $headers[trim($key)] = trim($value);
+                $headers[$key] = $value;
             }
         }
         
-        return $headers;
+        return $this->normalizeHeaders($headers);
+    }
+    
+    /**
+     * Normalize headers to lowercase keys for case-insensitive access
+     */
+    private function normalizeHeaders(array $headers): array
+    {
+        $normalized = [];
+        foreach ($headers as $key => $value) {
+            $normalized[strtolower(trim($key))] = trim($value);
+        }
+        return $normalized;
+    }
+    
+    /**
+     * Get header value (case-insensitive)
+     */
+    private function getHeader(array $normalizedHeaders, string $name): string
+    {
+        $name = strtolower($name);
+        return $normalizedHeaders[$name] ?? '';
     }
     
     /**
@@ -344,10 +386,10 @@ class ApiClient
      */
     private function parseBody(string $body, array $headers)
     {
-        $contentType = $headers['Content-Type'] ?? '';
+        $contentType = $this->getHeader($headers, 'content-type');
         
         if (strpos($contentType, 'application/json') !== false) {
-            return json_decode($body, true);
+            return json_decode($body, !$this->returnAsObject);
         }
         
         if (strpos($contentType, 'application/xml') !== false || 
@@ -361,7 +403,7 @@ class ApiClient
     /**
      * Upload file
      */
-    public function uploadFile(string $endpoint, string $filePath, string $fieldName = 'file', array $additionalData = []): array
+    public function uploadFile(string $endpoint, string $filePath, string $fieldName = 'file', array $additionalData = []): array|object
     {
         if (!file_exists($filePath)) {
             return [
@@ -391,7 +433,7 @@ class ApiClient
         return [
             'success' => $httpCode >= 200 && $httpCode < 300,
             'http_code' => $httpCode,
-            'data' => json_decode($response, true),
+            'data' => json_decode($response, !$this->returnAsObject),
             'raw' => $response
         ];
     }
